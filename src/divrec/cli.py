@@ -4,7 +4,7 @@ import argparse
 import traceback
 from dataclasses import asdict, is_dataclass
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -33,13 +33,6 @@ def _parse_iso_date(s: str) -> date:
         return date.fromisoformat(s)
     except ValueError as e:
         raise argparse.ArgumentTypeError(f"Invalid ISO date: {s}") from e
-
-
-def _coerce_decimal(s: str) -> Decimal:
-    try:
-        return Decimal(s)
-    except Exception as e:
-        raise argparse.ArgumentTypeError(f"Invalid Decimal: {s}") from e
 
 
 def _err_str(e: BaseException) -> str:
@@ -81,7 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--pay-date", required=True, type=_parse_iso_date)
 
     # optional at parse-time for smoke test; enforced at runtime
-    run_p.add_argument("--dividend-per-share", required=False, default=None, type=_coerce_decimal)
+    run_p.add_argument("--dividend-per-share", required=False, default=None)
 
     run_p.add_argument("--internal", required=True)
     run_p.add_argument("--crest", required=True)
@@ -95,7 +88,7 @@ def _initial_summary(
     isin: str,
     record_date: date,
     pay_date: date,
-    dividend_per_share: Decimal,
+    dividend_per_share: Decimal | str,
     internal_path: str,
     crest_path: str,
 ) -> dict[str, Any]:
@@ -149,7 +142,18 @@ def cmd_run(args: argparse.Namespace) -> int:
     isin: str = args.isin
     record_date: date = args.record_date
     pay_date: date = args.pay_date
-    dividend_per_share: Decimal | None = args.dividend_per_share
+    raw_rate: str | None = args.dividend_per_share
+    try:
+        dividend_per_share = Decimal(raw_rate) if raw_rate is not None else None
+    except (InvalidOperation, ValueError):
+        dividend_per_share = None
+    if raw_rate is None:
+        rate_error = "Missing required --dividend-per-share"
+    elif dividend_per_share is None or not dividend_per_share.is_finite() or dividend_per_share < 0:
+        rate_error = "BAD_RATE"
+    else:
+        rate_error = None
+    rate_for_summary = raw_rate if raw_rate is not None else ""
     internal_path: str = args.internal
     crest_path: str = args.crest
     outdir: str = args.outdir
@@ -157,6 +161,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     run_id = args.run_id or f"{isin}_{record_date.isoformat()}_{pay_date.isoformat()}"
     run_outdir = _build_outdir(outdir, isin, record_date, pay_date, run_id)
     run_outdir.mkdir(parents=True, exist_ok=True)
+
+    # An output path is reusable; remove files from an earlier run before starting.
+    for name in ("credit_file.csv", "recon_report.csv", "break_report.csv"):
+        (run_outdir / name).unlink(missing_ok=True)
 
     audit_path = run_outdir / "audit_log.jsonl"
     summary_path = run_outdir / "run_summary.json"
@@ -169,20 +177,20 @@ def cmd_run(args: argparse.Namespace) -> int:
             isin,
             record_date,
             pay_date,
-            dividend_per_share if dividend_per_share is not None else Decimal("0"),
+            rate_for_summary,
             internal_path,
             crest_path,
         ),
     )
     audit.log_event("RUN_STARTED", {"run_id": run_id, "outdir": str(run_outdir)})
 
-    if dividend_per_share is None:
-        msg = "Missing required --dividend-per-share"
+    if rate_error is not None:
+        msg = rate_error
         audit.log_event("INPUT_ERROR", {"error": msg})
         write_run_summary_json(
             summary_path,
             {
-                **_initial_summary(run_id, isin, record_date, pay_date, Decimal("0"), internal_path, crest_path),
+                **_initial_summary(run_id, isin, record_date, pay_date, rate_for_summary, internal_path, crest_path),
                 "status": "INPUT_ERROR",
                 "error": msg,
                 "exit_code": EXIT_INPUT_ERROR,
