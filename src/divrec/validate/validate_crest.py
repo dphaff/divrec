@@ -31,9 +31,17 @@ def validate_crest_snapshot(rows: list[CrestBucketSnapshot]) -> None:
         if not isinstance(r.shares, int) or r.shares < 0:
             raise ValueError("BAD_SHARES")
 
-        if not isinstance(r.dividend_per_share, Decimal) or r.dividend_per_share < 0:
+        if (
+            not isinstance(r.dividend_per_share, Decimal)
+            or not r.dividend_per_share.is_finite()
+            or r.dividend_per_share < 0
+        ):
             raise ValueError("BAD_RATE")
-        if not isinstance(r.cash_credited, Decimal) or r.cash_credited < 0:
+        if (
+            not isinstance(r.cash_credited, Decimal)
+            or not r.cash_credited.is_finite()
+            or r.cash_credited < 0
+        ):
             raise ValueError("BAD_CASH")
 
     buckets_present = {r.crest_bucket for r in rows}

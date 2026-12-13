@@ -248,5 +248,10 @@ def test_cli_processing_error_status_is_processing_error(tmp_path: Path, monkeyp
     with (run_outdir / "run_summary.json").open(encoding="utf-8") as f:
         summary = json.load(f)
     assert summary["status"] == "PROCESSING_ERROR"
+    events = [
+        json.loads(line)["event"]
+        for line in (run_outdir / "audit_log.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert events == ["RUN_STARTED", "PROCESSING_ERROR"]
     assert not (run_outdir / "credit_file.csv").exists()
     assert not (run_outdir / "break_report.csv").exists()
